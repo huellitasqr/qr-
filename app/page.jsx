@@ -1,4 +1,56 @@
 import Link from 'next/link'
+
+const categories = [
+  {icon:'🐾',title:'Mascotas',desc:'Un QR para ayudar a que vuelvan a casa.',category:'mascota'},
+  {icon:'🧳',title:'Equipajes',desc:'Identificá valijas y bolsos con tus datos de contacto.',category:'equipaje'},
+  {icon:'🔑',title:'Objetos personales',desc:'Protegé lo que llevás todos los días.',category:'objeto'},
+  {icon:'▦',title:'QR personalizados',desc:'Creá un perfil identificador con tus propios datos.',category:'otro'},
+  {icon:'✚',title:'Salud',desc:'Identificación de emergencia con privacidad reforzada.'},
+  {icon:'♡',title:'Adultos mayores',desc:'Identificación y contacto con personas de confianza.'},
+  {icon:'▤',title:'Comercios',desc:'Soluciones QR para productos y negocios.'},
+]
 export default function Home(){
- return <div className="home"><section className="hero"><div><span className="eyebrow">IDENTIFICACIÓN INTELIGENTE</span><h1>Un pequeño QR.<br/>Un gran paso para <em>volver a casa.</em></h1><p>Medallitas que conectan a las mascotas con sus familias. Escaneá el código para encontrar su perfil y contactar a su dueño.</p><Link className="button primary" href="/admin">Ingresar a mi panel →</Link></div><div className="illustration"><div className="tag"><span className="tag-hole"/><span className="tag-paw">🐾</span><strong>HuellaQR</strong><div className="qr-deco" aria-hidden="true">▦</div></div></div></section><section className="features"><article><span>01</span><h2>Registrá</h2><p>Completá los datos y agregá una foto.</p></article><article><span>02</span><h2>Generá el QR</h2><p>Descargalo para tu medallita personalizada.</p></article><article><span>03</span><h2>Reconectá</h2><p>El perfil permite contactar directamente a la familia.</p></article></section></div>
+  return <div className="home click-home">
+    <section className="click-hero">
+      <div className="hero-copy">
+        <h1>Lo importante,<br/>siempre <em>identificado.</em></h1>
+        <p>Conectá mascotas, equipajes y objetos con sus dueños a través de un código QR. Creá un perfil y mantené sus datos actualizados.</p>
+        <div className="hero-actions"><Link className="button primary" href="/admin">Crear mi perfil <span aria-hidden="true">→</span></Link><a className="button secondary" href="#soluciones">Ver soluciones</a></div>
+      </div>
+      <div className="hero-art" aria-label="Representación ilustrativa de una etiqueta ClickID" role="img">
+        <div className="art-ring ring-one"/><div className="art-ring ring-two"/>
+        <div className="hero-tag">
+          <span className="hero-tag-hole"/>
+          <span className="hero-tag-scan"><i/><i/><i/><i/></span>
+          <div className="hero-tag-name">Click<span>ID</span></div>
+        </div>
+        <div className="art-caption">Identificación inteligente</div>
+      </div>
+    </section>
+    <section id="soluciones" className="solutions">
+      <div className="section-heading"><h2>Encontrá tu solución</h2><p>Un lugar para gestionar tus identificaciones.</p></div>
+      <div className="solution-grid">
+        {categories.map(item => item.category ?
+          <Link key={item.title} className="solution-card" href={'/admin?nuevo='+item.category}>
+            <span className="solution-icon" aria-hidden="true">{item.icon}</span>
+            <h3>{item.title}</h3><p>{item.desc}</p>
+            <span className="solution-action">Crear perfil <span aria-hidden="true">→</span></span>
+          </Link> :
+          <article key={item.title} className="solution-card future">
+            <span className="solution-icon" aria-hidden="true">{item.icon}</span>
+            <h3>{item.title}</h3><p>{item.desc}</p>
+            <span className="coming-soon">Próximamente</span>
+          </article>
+        )}
+      </div>
+    </section>
+    <section className="how-it-works">
+      <h2>¿Cómo funciona?</h2>
+      <div className="how-grid">
+        <article><span aria-hidden="true">＋</span><h3>Creá tu perfil</h3><p>Cargá una foto y los datos de contacto que quieras compartir.</p></article>
+        <article><span aria-hidden="true">▦</span><h3>Descargá tu QR</h3><p>Usalo en una etiqueta, medallita o soporte personalizado.</p></article>
+        <article><span aria-hidden="true">↗</span><h3>Conectá al instante</h3><p>Quien escanee un QR publicado puede acceder al perfil y contactarte.</p></article>
+      </div>
+    </section>
+  </div>
 }
