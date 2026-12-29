@@ -1,0 +1,125 @@
+'use client'
+import {useEffect,useState,useRef} from 'react'
+import QRCode from 'qrcode'
+import {browserClient} from '../../lib/client'
+import {emptyProfile,profileLink,validatePhoto,whatsappLink,phoneLink} from '../../lib/shared.mjs'
+
+const fields=[['name','Nombre *',80],['species','Especie',60],['breed','Raza',80],['age','Edad',40],['contact_name','Nombre del contacto',80],['phone','Teléfono con código de país',25],['whatsapp','WhatsApp con código de país (ej. 549...)',25],['city','Localidad',100]]
+const keys=Object.keys(emptyProfile)
+function errText(e){return e?.message||'Ocurrió un error. Volvé a intentar.'}
+function pull(row){return Object.fromEntries(keys.map(k=>[k,row[k]??emptyProfile[k]]))}
+function download(url,name){const a=document.createElement('a');a.href=url;a.download=name;a.click()}
+export default function Admin(){
+ const [client,setClient]=useState(null),[user,setUser]=useState(undefined)
+ const [email,setEmail]=useState(''),[password,setPassword]=useState('')
+ const [rows,setRows]=useState([]),[search,setSearch]=useState(''),[loading,setLoading]=useState(false)
+ const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
+ const [editing,setEditing]=useState(null),[form,setForm]=useState(emptyProfile),[file,setFile]=useState(null),[removePhoto,setRemovePhoto]=useState(false),[preview,setPreview]=useState(''),[consent,setConsent]=useState(false)
+ const [qr,setQr]=useState(null)
+ const alive=useRef(0)
+ useEffect(()=>{
+  let subscription,active=true
+  try{
+   const c=browserClient();setClient(c)
+   c.auth.getSession().then(({data,error})=>{if(active){if(error)setError(errText(error));setUser(data.session?.user||null)}})
+   subscription=c.auth.onAuthStateChange((_event,session)=>{if(active)setUser(session?.user||null)}).data.subscription
+  }catch(e){setError(errText(e));setUser(null)}
+  return()=>{active=false;subscription?.unsubscribe()}
+ },[])
+ async function refresh(){
+  const seq=++alive.current
+  setLoading(true)
+  try{
+   const {data,error}=await client.from('qr_profiles').select('*').eq('owner_id',user.id).order('created_at',{ascending:false})
+   if(error)throw error
+   if(seq===alive.current)setRows(data||[])
+  }catch(e){if(seq===alive.current)setError(errText(e))}
+  finally{if(seq===alive.current)setLoading(false)}
+ }
+ useEffect(()=>{
+  if(user&&client) refresh()
+  else{++alive.current;setRows([]);setEditing(null);setQr(null)}
+  return()=>{++alive.current}
+ },[user?.id,client])
+ async function login(e){e.preventDefault();setBusy(true);setError('')
+  try{const {error}=await client.auth.signInWithPassword({email,password});if(error)throw error;setPassword('')}
+  catch(e){setError(errText(e))}finally{setBusy(false)}
+ }
+ async function logout(){setBusy(true);setError('');try{const {error}=await client.auth.signOut();if(error)throw error;setNotice('');setRows([]);setEditing(null);setQr(null)}catch(e){setError(errText(e))}finally{setBusy(false)}}
+ function open(row){setQr(null);setError('');setNotice('');setEditing(row||{});setForm(row?pull(row):{...emptyProfile});setFile(null);setRemovePhoto(false);setPreview('');setConsent(Boolean(row?.is_public))}
+ useEffect(()=>{
+  let active=true,url=''
+  setPreview('')
+  if(file){url=URL.createObjectURL(file);setPreview(url)}
+  else if(editing?.photo_url&&!removePhoto&&client){client.storage.from('profile-photos').createSignedUrl(editing.photo_url,120).then(({data})=>{if(active&&data)setPreview(data.signedUrl)})}
+  return()=>{active=false;if(url)URL.revokeObjectURL(url)}
+ },[file,editing,removePhoto,client])
+ const change=(key,value)=>setForm(prev=>({...prev,[key]:value}))
+ async function save(e){
+  e.preventDefault();if(busy)return
+  setError('');setNotice('');setBusy(true)
+  let uploaded='',committed=false
+  try{
+   const payload=Object.fromEntries(keys.map(k=>[k,typeof form[k]==='string'?form[k].trim():form[k]]))
+   if(!payload.name)throw new Error('Ingresá un nombre.')
+   if(payload.is_public&&!consent)throw new Error('Confirmá la autorización para publicar los datos.')
+   if(payload.whatsapp&&!whatsappLink(payload.whatsapp,payload.name))throw new Error('WhatsApp debe incluir el código internacional (8 a 15 dígitos).')
+   if(payload.phone&&!phoneLink(payload.phone))throw new Error('Revisá el formato del teléfono.')
+   const old=editing.photo_url||null
+   let path=removePhoto?null:old
+   if(file){const ext=validatePhoto(file);uploaded=user.id+'/'+crypto.randomUUID()+'.'+ext
+    const {error}=await client.storage.from('profile-photos').upload(uploaded,file,{contentType:file.type,upsert:false})
+    if(error)throw error
+    path=uploaded
+   }
+   payload.photo_url=path
+   const query=editing.id?client.from('qr_profiles').update(payload).eq('id',editing.id).eq('owner_id',user.id):client.from('qr_profiles').insert({...payload,owner_id:user.id})
+   const {error}=await query.select('id').single()
+   if(error)throw error
+   committed=true
+   let cleanup=''
+   if(old&&old!==path){const {error}=await client.storage.from('profile-photos').remove([old]);if(error)cleanup=' No se pudo eliminar la foto anterior del almacenamiento.'}
+   setEditing(null);setFile(null);setNotice('Perfil guardado.'+cleanup);await refresh()
+  }catch(e){if(uploaded&&!committed){await client.storage.from('profile-photos').remove([uploaded])}setError(errText(e))}
+  finally{setBusy(false)}
+ }
+ async function erase(row){
+  if(!window.confirm('¿Eliminar definitivamente el perfil de '+row.name+'? Su QR dejará de funcionar. Podés despublicarlo en lugar de borrarlo.'))return
+  setBusy(true);setError('');setNotice('')
+  try{
+   const {error}=await client.from('qr_profiles').delete().eq('id',row.id).eq('owner_id',user.id).select('id').single()
+   if(error)throw error
+   let cleanup=''
+   if(row.photo_url){const {error}=await client.storage.from('profile-photos').remove([row.photo_url]);if(error)cleanup=' La foto no pudo eliminarse del almacenamiento.'}
+   setNotice('Perfil eliminado.'+cleanup);setQr(null);await refresh()
+  }catch(e){setError(errText(e))}finally{setBusy(false)}
+ }
+ async function showQR(row){
+  setError('');setQr(null);setEditing(null)
+  try{
+   const url=profileLink(row.id,process.env.NEXT_PUBLIC_SITE_URL||window.location.origin)
+   const options={errorCorrectionLevel:'H',margin:4,color:{dark:'#000000',light:'#ffffff'}}
+   const scale=Math.ceil(1024/(QRCode.create(url,options).modules.size+8))
+   const png=await QRCode.toDataURL(url,{...options,scale})
+   const svg=await QRCode.toString(url,{...options,type:'svg'})
+   setQr({row,url,png,svg})
+  }catch(e){setError(errText(e))}
+ }
+ const message=<>{error&&<div role="alert" className="alert error">{error}</div>}{notice&&<div role="status" className="alert success">{notice}</div>}</>
+ if(user===undefined)return <div className="login panel center">Cargando…</div>
+ if(!user)return <section className="login panel"><span className="eyebrow">ACCESO PROTEGIDO</span><h1>Hola de nuevo</h1><p className="muted">Ingresá con tu cuenta de HuellaQR.</p>{message}<form onSubmit={login}><label>Correo electrónico<input type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Contraseña<input type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button className="button primary full" disabled={busy||!client}>{busy?'Ingresando…':'Ingresar'}</button></form></section>
+ const visible=rows.filter(p=>[p.name,p.category,p.contact_name,p.city].some(v=>String(v||'').toLowerCase().includes(search.toLowerCase())))
+ return <section className="dashboard"><div className="dash-top"><div><span className="eyebrow">HUELLAQR / ADMINISTRACIÓN</span><h1>Mis perfiles</h1><p className="muted">{user.email}</p></div><div className="actions"><button className="button secondary" onClick={logout} disabled={busy}>Cerrar sesión</button><button className="button primary" onClick={()=>open()} disabled={busy}>＋ Nuevo perfil</button></div></div>
+ <div className="stats"><div><small>Total</small><strong>{rows.length}</strong></div><div><small>Publicados</small><strong>{rows.filter(p=>p.is_public).length}</strong></div><div><small>Perdidos</small><strong>{rows.filter(p=>p.lost).length}</strong></div></div>
+ {message}
+ {editing&&<section className="panel editor"><div className="section-top"><h2>{editing.id?'Editar perfil':'Nuevo perfil'}</h2><button className="button secondary" disabled={busy} onClick={()=>setEditing(null)}>Cerrar</button></div><form onSubmit={save}><div className="form-grid"><label>Tipo de perfil<select value={form.category} onChange={e=>change('category',e.target.value)}>{['mascota','objeto','equipaje','otro'].map(x=><option key={x}>{x}</option>)}</select></label>
+ {fields.map(([key,label,max])=><label key={key}>{label}<input required={key==='name'} maxLength={max} value={form[key]} onChange={e=>change(key,e.target.value)}/></label>)}</div>
+ <label>Descripción<textarea rows={4} maxLength={1500} value={form.description} onChange={e=>change('description',e.target.value)}/></label>
+ <div className="photo-editor">{preview&&<img src={preview} alt="Vista previa"/>}<label>Foto (JPG, PNG o WEBP, máximo 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{try{const next=e.target.files[0];if(next)validatePhoto(next);setFile(next||null);setRemovePhoto(false);setError('')}catch(err){setError(errText(err));e.target.value='';setFile(null)}}}/></label>{(editing.photo_url||file)&&<button className="button secondary" type="button" disabled={busy} onClick={()=>{setFile(null);setRemovePhoto(true)}}>Quitar foto</button>}</div>
+ <div className="checks"><label><input type="checkbox" checked={form.lost} onChange={e=>change('lost',e.target.checked)}/> Marcar como perdido</label><label><input type="checkbox" checked={form.is_public} onChange={e=>change('is_public',e.target.checked)}/> Publicar perfil (visible para cualquiera con el enlace)</label>{form.is_public&&<label><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> Confirmo que tengo autorización para publicar la foto y los datos de contacto.</label>}</div>
+ <button className="button primary" disabled={busy}>{busy?'Guardando…':'Guardar perfil'}</button></form></section>}
+ {qr&&<section className="panel qr-panel"><div className="section-top"><h2>QR de {qr.row.name}</h2><button className="button secondary" onClick={()=>setQr(null)}>Cerrar</button></div><img src={qr.png} alt={'Código QR de '+qr.row.name} width="220" height="220"/><p className="muted break">{qr.url}</p>{!qr.row.is_public&&<p className="alert">El perfil es privado. Publicalo antes de probar el QR.</p>}<div className="actions"><button className="button primary" onClick={()=>download(qr.png,'huellaqr-'+qr.row.id+'.png')}>Descargar PNG</button><button className="button secondary" onClick={()=>{const url=URL.createObjectURL(new Blob([qr.svg],{type:'image/svg+xml'}));download(url,'huellaqr-'+qr.row.id+'.svg');setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Descargar SVG</button><a className="button secondary" href={qr.url} target="_blank" rel="noreferrer">Abrir perfil</a></div><p className="muted">Para imprimir medallitas definitivas, usá un dominio que controles y probá el escaneo.</p></section>}
+ <section className="panel list-panel"><div className="section-top"><h2>Registros</h2><input className="search" aria-label="Buscar perfiles" placeholder="Buscar por nombre o localidad" value={search} onChange={e=>setSearch(e.target.value)}/></div>
+ {loading?<p>Cargando perfiles…</p>:visible.length===0?<div className="empty center"><span className="empty-icon">🐾</span><h3>{rows.length?'Sin coincidencias':'Todavía no hay perfiles'}</h3><p>{rows.length?'Probá otra búsqueda.':'Creá el primer perfil para generar su código QR.'}</p></div>:<div className="profile-list">{visible.map(row=><article className="record" key={row.id}><div className="record-avatar">{row.category==='mascota'?'🐾':'▦'}</div><div className="record-info"><strong>{row.name}</strong><small>{[row.category,row.city].filter(Boolean).join(' · ')}</small><div className="badges"><span className={'pill '+(row.is_public?'published':'')}>{row.is_public?'Publicado':'Privado'}</span>{row.lost&&<span className="pill lost">Perdido</span>}</div></div><div className="actions"><button disabled={busy} className="button secondary" onClick={()=>open(row)}>Editar</button><button disabled={busy} className="button secondary" onClick={()=>showQR(row)}>QR</button><button disabled={busy} className="button danger" onClick={()=>erase(row)}>Eliminar</button></div></article>)}</div>}
+ </section></section>
+}
