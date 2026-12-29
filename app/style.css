@@ -65,3 +65,12 @@ a.solution-card:focus-visible,.button:focus-visible,.navlink:focus-visible,.bran
 .profile-details{margin:0 0 16px;display:grid;gap:0}.profile-details>div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:8px;padding:9px 0;border-bottom:1px solid var(--border)}.profile-details dt{color:var(--muted);font-size:14px}.profile-details dd{margin:0;font-weight:650;overflow-wrap:anywhere;text-align:right}
 @media(max-width:1000px){.category-filters{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media(max-width:620px){.category-filters{grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}.category-filter{padding:12px 9px;min-height:78px;gap:6px}.cat-symbol{width:29px;height:29px;font-size:17px}.category-filter strong{font-size:21px}.list-filters{width:100%}.list-filters select,.list-filters .search{width:100%;max-width:100%}.editor-group{padding:13px}}
+
+/* Granular privacy controls */
+.privacy-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.panel form .privacy-option{display:flex;align-items:flex-start;gap:10px;background:#fff;padding:12px;border:1px solid var(--border);border-radius:10px;cursor:pointer}
+.privacy-option input{width:19px;height:19px;flex:none;accent-color:var(--green);margin:2px 0 0}
+.privacy-option span{display:grid;gap:2px;min-width:0}.privacy-option small{font-size:12px;font-weight:500;color:var(--muted)}
+.privacy-option:has(input:checked){border-color:#9ccba8;background:#f1faf3}
+.privacy-group .alert{margin:0}
+@media(max-width:620px){.privacy-grid{grid-template-columns:1fr}}

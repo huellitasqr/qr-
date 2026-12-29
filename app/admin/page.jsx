@@ -4,11 +4,13 @@ import QRCode from 'qrcode'
 import {browserClient} from '../../lib/client'
 import {emptyProfile,profileLink,validatePhoto,whatsappLink,phoneLink} from '../../lib/shared.mjs'
 import {categoryEntries,categoryInfo,isCategory,filterProfiles} from '../profile-categories.mjs'
+import {extraDefaults,petFieldsFromRow,prepareExtraFields,privacyControls,petPrivacyControls} from '../pet-profile.mjs'
 
 const contactFields=[['contact_name','Nombre del contacto',80,'Ej. María'],['phone','Teléfono con código de país',25,'+54 2262 …'],['whatsapp','WhatsApp con código de país',25,'5492262…'],['city','Localidad',100,'Ej. Necochea']]
+const initialForm={...emptyProfile,...extraDefaults}
 const keys=Object.keys(emptyProfile)
 function errText(e){return e?.message||'Ocurrió un error. Volvé a intentar.'}
-function pull(row){return Object.fromEntries(keys.map(k=>[k,row[k]??emptyProfile[k]]))}
+function pull(row){return {...Object.fromEntries(keys.map(k=>[k,row[k]??emptyProfile[k]])),...petFieldsFromRow(row)}}
 function download(url,name){const a=document.createElement('a');a.href=url;a.download=name;a.click()}
 export default function Admin(){
  const [client,setClient]=useState(null),[user,setUser]=useState(undefined)
@@ -16,7 +18,7 @@ export default function Admin(){
  const [rows,setRows]=useState([]),[search,setSearch]=useState(''),[loading,setLoading]=useState(false)
  const [categoryFilter,setCategoryFilter]=useState('all'),[statusFilter,setStatusFilter]=useState('all')
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
- const [editing,setEditing]=useState(null),[form,setForm]=useState(emptyProfile),[file,setFile]=useState(null),[removePhoto,setRemovePhoto]=useState(false),[preview,setPreview]=useState(''),[consent,setConsent]=useState(false)
+ const [editing,setEditing]=useState(null),[form,setForm]=useState(initialForm),[file,setFile]=useState(null),[removePhoto,setRemovePhoto]=useState(false),[preview,setPreview]=useState(''),[consent,setConsent]=useState(false)
  const [qr,setQr]=useState(null)
  const alive=useRef(0), requestedCategory=useRef(false), editorRef=useRef(null), qrRef=useRef(null)
  useEffect(()=>{
@@ -48,7 +50,7 @@ export default function Admin(){
   catch(e){setError(errText(e))}finally{setBusy(false)}
  }
  async function logout(){setBusy(true);setError('');try{const {error}=await client.auth.signOut();if(error)throw error;setNotice('');setRows([]);setEditing(null);setQr(null)}catch(e){setError(errText(e))}finally{setBusy(false)}}
- function open(row,category='mascota'){if(row===null||!row){setCategoryFilter(category);setStatusFilter('all');setSearch('')}setQr(null);setError('');setNotice('');setEditing(row||{});setForm(row?pull(row):{...emptyProfile,category});setFile(null);setRemovePhoto(false);setPreview('');setConsent(Boolean(row?.is_public))}
+ function open(row,category='mascota'){if(row===null||!row){setCategoryFilter(category);setStatusFilter('all');setSearch('')}setQr(null);setError('');setNotice('');setEditing(row||{});setForm(row?pull(row):{...initialForm,category});setFile(null);setRemovePhoto(false);setPreview('');setConsent(false)}
  useEffect(()=>{
   if(!user||requestedCategory.current)return
   requestedCategory.current=true
@@ -69,13 +71,13 @@ export default function Admin(){
  },[file,editing,removePhoto,client])
  useEffect(()=>{if(editing)editorRef.current?.scrollIntoView({block:'start',behavior:'auto'})},[editing])
  useEffect(()=>{if(qr)qrRef.current?.scrollIntoView({block:'start',behavior:'auto'})},[qr])
- const change=(key,value)=>setForm(prev=>({...prev,[key]:value}))
+ const change=(key,value)=>{setForm(prev=>({...prev,[key]:value}));setConsent(false)}
  async function save(e){
   e.preventDefault();if(busy)return
   setError('');setNotice('');setBusy(true)
   let uploaded='',committed=false
   try{
-   const payload=Object.fromEntries(keys.map(k=>[k,typeof form[k]==='string'?form[k].trim():form[k]]))
+   const payload={...Object.fromEntries(keys.map(k=>[k,typeof form[k]==='string'?form[k].trim():form[k]])),...prepareExtraFields(form)}
    if(!payload.name)throw new Error('Ingresá un nombre.')
    if(!isCategory(payload.category))throw new Error('Seleccioná un tipo de perfil disponible.')
    if(payload.is_public&&!consent)throw new Error('Confirmá la autorización para publicar los datos.')
@@ -143,13 +145,32 @@ export default function Admin(){
  <div className="form-grid"><label>Tipo de perfil<select value={form.category} onChange={e=>change('category',e.target.value)}>{!isCategory(form.category)&&<option value={form.category}>Perfil anterior</option>}{categoryEntries.map(([key,info])=><option key={key} value={key}>{info.label}</option>)}</select></label>
  <label>{currentCategory.nameLabel} *<input required maxLength={80} value={form.name} onChange={e=>change('name',e.target.value)}/></label>
  {currentCategory.fields.map(({key,label,max,placeholder})=><label key={key}>{label}<input maxLength={max} placeholder={placeholder} value={form[key]} onChange={e=>change(key,e.target.value)}/></label>)}</div>
+ {form.category==='mascota'&&<div className="form-grid"> 
+ <label>Sexo<select value={form.pet_sex} onChange={e=>change('pet_sex',e.target.value)}><option value="">Sin completar</option>{['Macho','Hembra','No especificado'].map(v=><option key={v}>{v}</option>)}</select></label>
+ <label>Fecha de nacimiento<input type="date" value={form.pet_birth_date} max={new Date().toISOString().slice(0,10)} onChange={e=>change('pet_birth_date',e.target.value)}/></label>
+ <label>Color<input maxLength={100} value={form.pet_color} placeholder="Ej. blanco y marrón" onChange={e=>change('pet_color',e.target.value)}/></label>
+ <label>Esterilización<select value={form.pet_neutered} onChange={e=>change('pet_neutered',e.target.value)}><option value="">Sin completar</option>{['Sí','No','No sé'].map(v=><option key={v}>{v}</option>)}</select></label>
+ <label>Número de microchip (opcional)<input maxLength={60} value={form.pet_microchip} onChange={e=>change('pet_microchip',e.target.value)}/></label>
+ <label>Carácter y comportamiento<input maxLength={250} value={form.pet_temperament} placeholder="Ej. tímida, se asusta con ruidos" onChange={e=>change('pet_temperament',e.target.value)}/></label>
+ </div>}
+ {form.category==='mascota'&&<label>Información veterinaria de la mascota<textarea rows={3} maxLength={600} value={form.pet_vet_notes} placeholder="Solo información del animal, sin datos de salud de personas." onChange={e=>change('pet_vet_notes',e.target.value)}/></label>}
  <label>Descripción<textarea rows={4} maxLength={1500} placeholder={currentCategory.descriptionHint} value={form.description} onChange={e=>change('description',e.target.value)}/></label>
  </div>
- <div className="editor-group"><h3>Contacto de recuperación</h3><p className="muted">Datos que podrá ver quien escanee el QR publicado.</p><div className="form-grid">
+ <div className="editor-group"><h3>Contacto de recuperación</h3><p className="muted">Completá los datos aquí y elegí más abajo cuáles serán visibles.</p><div className="form-grid">
  {contactFields.map(([key,label,max,placeholder])=><label key={key}>{label}<input maxLength={max} placeholder={placeholder} value={form[key]} onChange={e=>change(key,e.target.value)}/></label>)}
+ {form.category==='mascota'&&<>
+ <label>Correo electrónico de contacto<input type="email" maxLength={254} value={form.contact_email} onChange={e=>change('contact_email',e.target.value)}/></label>
+ <label>Barrio<input maxLength={100} value={form.contact_neighborhood} onChange={e=>change('contact_neighborhood',e.target.value)}/></label>
+ <label>Calle y número (domicilio)<input maxLength={200} value={form.contact_address} onChange={e=>change('contact_address',e.target.value)}/></label>
+ </>}
  </div></div>
- <div className="photo-editor">{preview&&<img src={preview} alt="Vista previa"/>}<label>Foto (JPG, PNG o WEBP, máximo 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{try{const next=e.target.files[0];if(next)validatePhoto(next);setFile(next||null);setRemovePhoto(false);setError('')}catch(err){setError(errText(err));e.target.value='';setFile(null)}}}/></label>{(editing.photo_url||file)&&<button className="button secondary" type="button" disabled={busy} onClick={()=>{setFile(null);setRemovePhoto(true)}}>Quitar foto</button>}</div>
- <div className="checks"><p className="muted">Publicá únicamente información autorizada. No incluyas datos médicos, documentos, claves ni domicilios particulares.</p><label><input type="checkbox" checked={form.lost} onChange={e=>change('lost',e.target.checked)}/> {currentCategory.lostAction}</label><label><input type="checkbox" checked={form.is_public} onChange={e=>change('is_public',e.target.checked)}/> Publicar perfil (visible para cualquiera con el enlace)</label>{form.is_public&&<label><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> Confirmo que tengo autorización para publicar la foto y los datos de contacto.</label>}</div>
+ <div className="photo-editor">{preview&&<img src={preview} alt="Vista previa"/>}<label>Foto (JPG, PNG o WEBP, máximo 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{try{const next=e.target.files[0];if(next)validatePhoto(next);setFile(next||null);setRemovePhoto(false);setConsent(false);setError('')}catch(err){setError(errText(err));e.target.value='';setFile(null)}}}/></label>{(editing.photo_url||file)&&<button className="button secondary" type="button" disabled={busy} onClick={()=>{setFile(null);setRemovePhoto(true);setConsent(false)}}>Quitar foto</button>}</div>
+ <div className="editor-group privacy-group">
+ <h3>Privacidad del perfil público</h3><p className="muted">Los datos desactivados no se entregan al visitante del QR. El domicilio, correo, microchip e información veterinaria están ocultos inicialmente. Si compartís datos, cualquiera con el enlace podría guardarlos o reenviarlos.</p>
+ <div className="privacy-grid">{[...privacyControls,...(form.category==='mascota'?petPrivacyControls:[])].map(([key,label,source])=><label className="privacy-option" key={key}><input type="checkbox" checked={form[key]} onChange={e=>change(key,e.target.checked)}/><span>{label}<small>{source&&!form[source]?'Sin completar':form[key]?'Visible al publicar':'Oculto'}</small></span></label>)}</div>
+ {form.category==='mascota'&&form.show_address&&<p className="alert">Atención: el domicilio completo será visible para cualquier persona con el QR. Publicalo sólo con autorización expresa.</p>}
+ </div>
+ <div className="checks"><p className="muted">Publicá únicamente información autorizada. No incluyas datos médicos de personas, documentos ni claves en campos de texto libre.</p><label><input type="checkbox" checked={form.lost} onChange={e=>change('lost',e.target.checked)}/> {currentCategory.lostAction}</label><label><input type="checkbox" checked={form.is_public} onChange={e=>change('is_public',e.target.checked)}/> Publicar perfil (visible para cualquiera con el enlace)</label>{form.is_public&&<label><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> Confirmo que tengo autorización para publicar los datos y fotografías seleccionados.</label>}</div>
  <button className="button primary" disabled={busy}>{busy?'Guardando…':'Guardar perfil'}</button></form></section>}
  {qr&&<section className="panel qr-panel" ref={qrRef}><div className="section-top"><h2>QR de {qr.row.name}</h2><button className="button secondary" onClick={()=>setQr(null)}>Cerrar</button></div><img src={qr.png} alt={'Código QR de '+qr.row.name} width="220" height="220"/><p className="muted break">{qr.url}</p>{!qr.row.is_public&&<p className="alert">El perfil es privado. Publicalo antes de probar el QR.</p>}<div className="actions"><button className="button primary" onClick={()=>download(qr.png,'clickid-'+qr.row.id+'.png')}>Descargar PNG</button><button className="button secondary" onClick={()=>{const url=URL.createObjectURL(new Blob([qr.svg],{type:'image/svg+xml'}));download(url,'clickid-'+qr.row.id+'.svg');setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Descargar SVG</button><a className="button secondary" href={qr.url} target="_blank" rel="noreferrer">Abrir perfil</a></div><p className="muted">Para imprimir medallitas definitivas, usá un dominio que controles y probá el escaneo.</p></section>}
  <section className="panel list-panel"><div className="section-top"><div><h2>{categoryFilter==='all'?'Todos los perfiles':categoryInfo(categoryFilter).plural}</h2><p className="muted">{visible.length} {visible.length===1?'perfil':'perfiles'}</p></div><div className="list-filters"><input className="search" aria-label="Buscar perfiles" placeholder="Buscar por nombre o localidad" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Filtrar por estado" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">Todos los estados</option><option value="published">Publicados</option><option value="private">Privados</option><option value="lost">Perdidos</option></select></div></div>
