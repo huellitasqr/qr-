@@ -1,4 +1,5 @@
 import Photo from './Photo'
+import Activate from './Activate'
 import {publicClient} from '../../../lib/server'
 import {isUUID,whatsappLink,phoneLink} from '../../../lib/shared.mjs'
 import {categoryInfo,profileDetails} from '../../profile-categories.mjs'
@@ -12,7 +13,7 @@ export default async function Profile({params}){
  try {result=await publicClient().rpc('get_public_profile',{profile_id:id}).maybeSingle()} catch {return <Unavailable error/>}
  if(result.error) return <Unavailable error/>
  const p=result.data
- if(!p) return <Unavailable/>
+ if(!p){try{const status=await publicClient().rpc('clickid_tag_status',{p_id:id});if(!status.error&&status.data==='available')return <Activate id={id}/>}catch{}return <Unavailable/>}
  // The RPC returns only explicitly public fields. Failure never falls back to the private table.
  let extra={}
  if(p.category==='mascota'){

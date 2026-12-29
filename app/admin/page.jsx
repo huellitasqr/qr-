@@ -19,7 +19,7 @@ export default function Admin(){
  const [categoryFilter,setCategoryFilter]=useState('all'),[statusFilter,setStatusFilter]=useState('all')
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
  const [editing,setEditing]=useState(null),[form,setForm]=useState(initialForm),[file,setFile]=useState(null),[removePhoto,setRemovePhoto]=useState(false),[preview,setPreview]=useState(''),[consent,setConsent]=useState(false)
- const [qr,setQr]=useState(null)
+ const [qr,setQr]=useState(null),[operator,setOperator]=useState(false)
  const alive=useRef(0), requestedCategory=useRef(false), editorRef=useRef(null), qrRef=useRef(null)
  useEffect(()=>{
   let subscription,active=true
@@ -41,8 +41,8 @@ export default function Admin(){
   finally{if(seq===alive.current)setLoading(false)}
  }
  useEffect(()=>{
-  if(user&&client) refresh()
-  else{++alive.current;setRows([]);setEditing(null);setQr(null)}
+  if(user&&client) {refresh();let active=true;client.rpc('clickid_is_operator').then(({data})=>{if(active)setOperator(data===true)});return()=>{active=false;++alive.current}}
+  else{setOperator(false);++alive.current;setRows([]);setEditing(null);setQr(null)}
   return()=>{++alive.current}
  },[user?.id,client])
  async function login(e){e.preventDefault();setBusy(true);setError('')
@@ -63,7 +63,13 @@ export default function Admin(){
   }
  },[user?.id])
  useEffect(()=>{
-  let active=true,url=''
+  if(!user||!rows.length)return
+  const url=new URL(window.location.href),id=url.searchParams.get('editar')
+  const row=rows.find(r=>r.id===id)
+  if(row){open(row);url.searchParams.delete('editar');window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash)}
+ },[rows,user?.id])
+ useEffect(()=>{
+  let active=true,url='' 
   setPreview('')
   if(file){url=URL.createObjectURL(file);setPreview(url)}
   else if(editing?.photo_url&&!removePhoto&&client){client.storage.from('profile-photos').createSignedUrl(editing.photo_url,120).then(({data})=>{if(active&&data)setPreview(data.signedUrl)})}
@@ -110,7 +116,7 @@ export default function Admin(){
    let cleanup=''
    if(row.photo_url){const {error}=await client.storage.from('profile-photos').remove([row.photo_url]);if(error)cleanup=' La foto no pudo eliminarse del almacenamiento.'}
    setNotice('Perfil eliminado.'+cleanup);setQr(null);await refresh()
-  }catch(e){setError(errText(e))}finally{setBusy(false)}
+  }catch(e){setError(e?.code==='23503'?'Esta identificación tiene un QR de stock vinculado. Despublicá el perfil en lugar de eliminarlo.':errText(e))}finally{setBusy(false)}
  }
  async function showQR(row){
   setError('');setQr(null);setEditing(null)
@@ -129,7 +135,7 @@ export default function Admin(){
  const visible=filterProfiles(rows,{category:categoryFilter,status:statusFilter,search})
  const currentCategory=categoryInfo(form.category)
  const newCategory=isCategory(categoryFilter)?categoryFilter:'mascota'
- return <section className="dashboard"><div className="dash-top"><div><span className="eyebrow">CLICKID / ADMINISTRACIÓN</span><h1>Mis perfiles</h1><p className="muted">{user.email}</p></div><div className="actions"><button className="button secondary" onClick={logout} disabled={busy}>Cerrar sesión</button><button className="button primary" onClick={()=>open(null,newCategory)} disabled={busy}>＋ Nuevo perfil</button></div></div>
+ return <section className="dashboard"><div className="dash-top"><div><span className="eyebrow">CLICKID / ADMINISTRACIÓN</span><h1>Mis perfiles</h1><p className="muted">{user.email}</p></div><div className="actions">{operator&&<a className="button secondary" href="/admin/stock">Stock de QR</a>}<button className="button secondary" onClick={logout} disabled={busy}>Cerrar sesión</button><button className="button primary" onClick={()=>open(null,newCategory)} disabled={busy}>＋ Nuevo perfil</button></div></div>
  <div className="stats"><div><small>Total</small><strong>{rows.length}</strong></div><div><small>Publicados</small><strong>{rows.filter(p=>p.is_public).length}</strong></div><div><small>Perdidos</small><strong>{rows.filter(p=>p.lost).length}</strong></div></div>
  {message}
  <section className="panel category-panel" aria-labelledby="category-heading">
