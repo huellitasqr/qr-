@@ -3,8 +3,9 @@ import {useEffect,useState,useRef} from 'react'
 import QRCode from 'qrcode'
 import {browserClient} from '../../lib/client'
 import {emptyProfile,profileLink,validatePhoto,whatsappLink,phoneLink} from '../../lib/shared.mjs'
+import {categoryEntries,categoryInfo,isCategory,filterProfiles} from '../profile-categories.mjs'
 
-const fields=[['name','Nombre *',80],['species','Especie',60],['breed','Raza',80],['age','Edad',40],['contact_name','Nombre del contacto',80],['phone','Teléfono con código de país',25],['whatsapp','WhatsApp con código de país (ej. 549...)',25],['city','Localidad',100]]
+const contactFields=[['contact_name','Nombre del contacto',80,'Ej. María'],['phone','Teléfono con código de país',25,'+54 2262 …'],['whatsapp','WhatsApp con código de país',25,'5492262…'],['city','Localidad',100,'Ej. Necochea']]
 const keys=Object.keys(emptyProfile)
 function errText(e){return e?.message||'Ocurrió un error. Volvé a intentar.'}
 function pull(row){return Object.fromEntries(keys.map(k=>[k,row[k]??emptyProfile[k]]))}
@@ -13,10 +14,11 @@ export default function Admin(){
  const [client,setClient]=useState(null),[user,setUser]=useState(undefined)
  const [email,setEmail]=useState(''),[password,setPassword]=useState('')
  const [rows,setRows]=useState([]),[search,setSearch]=useState(''),[loading,setLoading]=useState(false)
+ const [categoryFilter,setCategoryFilter]=useState('all'),[statusFilter,setStatusFilter]=useState('all')
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
  const [editing,setEditing]=useState(null),[form,setForm]=useState(emptyProfile),[file,setFile]=useState(null),[removePhoto,setRemovePhoto]=useState(false),[preview,setPreview]=useState(''),[consent,setConsent]=useState(false)
  const [qr,setQr]=useState(null)
- const alive=useRef(0), requestedCategory=useRef(false)
+ const alive=useRef(0), requestedCategory=useRef(false), editorRef=useRef(null), qrRef=useRef(null)
  useEffect(()=>{
   let subscription,active=true
   try{
@@ -46,13 +48,13 @@ export default function Admin(){
   catch(e){setError(errText(e))}finally{setBusy(false)}
  }
  async function logout(){setBusy(true);setError('');try{const {error}=await client.auth.signOut();if(error)throw error;setNotice('');setRows([]);setEditing(null);setQr(null)}catch(e){setError(errText(e))}finally{setBusy(false)}}
- function open(row,category='mascota'){setQr(null);setError('');setNotice('');setEditing(row||{});setForm(row?pull(row):{...emptyProfile,category});setFile(null);setRemovePhoto(false);setPreview('');setConsent(Boolean(row?.is_public))}
+ function open(row,category='mascota'){if(row===null||!row){setCategoryFilter(category);setStatusFilter('all');setSearch('')}setQr(null);setError('');setNotice('');setEditing(row||{});setForm(row?pull(row):{...emptyProfile,category});setFile(null);setRemovePhoto(false);setPreview('');setConsent(Boolean(row?.is_public))}
  useEffect(()=>{
   if(!user||requestedCategory.current)return
   requestedCategory.current=true
   const url=new URL(window.location.href)
   const category=url.searchParams.get('nuevo')
-  if(['mascota','objeto','equipaje','otro'].includes(category)){
+  if(isCategory(category)){
    open(null,category)
    url.searchParams.delete('nuevo')
    window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash)
@@ -65,6 +67,8 @@ export default function Admin(){
   else if(editing?.photo_url&&!removePhoto&&client){client.storage.from('profile-photos').createSignedUrl(editing.photo_url,120).then(({data})=>{if(active&&data)setPreview(data.signedUrl)})}
   return()=>{active=false;if(url)URL.revokeObjectURL(url)}
  },[file,editing,removePhoto,client])
+ useEffect(()=>{if(editing)editorRef.current?.scrollIntoView({block:'start',behavior:'auto'})},[editing])
+ useEffect(()=>{if(qr)qrRef.current?.scrollIntoView({block:'start',behavior:'auto'})},[qr])
  const change=(key,value)=>setForm(prev=>({...prev,[key]:value}))
  async function save(e){
   e.preventDefault();if(busy)return
@@ -73,6 +77,7 @@ export default function Admin(){
   try{
    const payload=Object.fromEntries(keys.map(k=>[k,typeof form[k]==='string'?form[k].trim():form[k]]))
    if(!payload.name)throw new Error('Ingresá un nombre.')
+   if(!isCategory(payload.category))throw new Error('Seleccioná un tipo de perfil disponible.')
    if(payload.is_public&&!consent)throw new Error('Confirmá la autorización para publicar los datos.')
    if(payload.whatsapp&&!whatsappLink(payload.whatsapp,payload.name))throw new Error('WhatsApp debe incluir el código internacional (8 a 15 dígitos).')
    if(payload.phone&&!phoneLink(payload.phone))throw new Error('Revisá el formato del teléfono.')
@@ -90,7 +95,7 @@ export default function Admin(){
    committed=true
    let cleanup=''
    if(old&&old!==path){const {error}=await client.storage.from('profile-photos').remove([old]);if(error)cleanup=' No se pudo eliminar la foto anterior del almacenamiento.'}
-   setEditing(null);setFile(null);setNotice('Perfil guardado.'+cleanup);await refresh()
+   setCategoryFilter(payload.category);setStatusFilter('all');setSearch('');setEditing(null);setFile(null);setNotice('Perfil guardado.'+cleanup);await refresh()
   }catch(e){if(uploaded&&!committed){await client.storage.from('profile-photos').remove([uploaded])}setError(errText(e))}
   finally{setBusy(false)}
  }
@@ -119,18 +124,35 @@ export default function Admin(){
  const message=<>{error&&<div role="alert" className="alert error">{error}</div>}{notice&&<div role="status" className="alert success">{notice}</div>}</>
  if(user===undefined)return <div className="login panel center">Cargando…</div>
  if(!user)return <section className="login panel"><span className="eyebrow">ACCESO PROTEGIDO</span><h1>Hola de nuevo</h1><p className="muted">Ingresá con tu cuenta de ClickID.</p>{message}<form onSubmit={login}><label>Correo electrónico<input type="email" required autoComplete="username" value={email} onChange={e=>setEmail(e.target.value)}/></label><label>Contraseña<input type="password" required autoComplete="current-password" value={password} onChange={e=>setPassword(e.target.value)}/></label><button className="button primary full" disabled={busy||!client}>{busy?'Ingresando…':'Ingresar'}</button></form></section>
- const visible=rows.filter(p=>[p.name,p.category,p.contact_name,p.city].some(v=>String(v||'').toLowerCase().includes(search.toLowerCase())))
- return <section className="dashboard"><div className="dash-top"><div><span className="eyebrow">CLICKID / ADMINISTRACIÓN</span><h1>Mis perfiles</h1><p className="muted">{user.email}</p></div><div className="actions"><button className="button secondary" onClick={logout} disabled={busy}>Cerrar sesión</button><button className="button primary" onClick={()=>open()} disabled={busy}>＋ Nuevo perfil</button></div></div>
+ const visible=filterProfiles(rows,{category:categoryFilter,status:statusFilter,search})
+ const currentCategory=categoryInfo(form.category)
+ const newCategory=isCategory(categoryFilter)?categoryFilter:'mascota'
+ return <section className="dashboard"><div className="dash-top"><div><span className="eyebrow">CLICKID / ADMINISTRACIÓN</span><h1>Mis perfiles</h1><p className="muted">{user.email}</p></div><div className="actions"><button className="button secondary" onClick={logout} disabled={busy}>Cerrar sesión</button><button className="button primary" onClick={()=>open(null,newCategory)} disabled={busy}>＋ Nuevo perfil</button></div></div>
  <div className="stats"><div><small>Total</small><strong>{rows.length}</strong></div><div><small>Publicados</small><strong>{rows.filter(p=>p.is_public).length}</strong></div><div><small>Perdidos</small><strong>{rows.filter(p=>p.lost).length}</strong></div></div>
  {message}
- {editing&&<section className="panel editor"><div className="section-top"><h2>{editing.id?'Editar perfil':'Nuevo perfil'}</h2><button className="button secondary" disabled={busy} onClick={()=>setEditing(null)}>Cerrar</button></div><form onSubmit={save}><div className="form-grid"><label>Tipo de perfil<select value={form.category} onChange={e=>change('category',e.target.value)}>{['mascota','objeto','equipaje','otro'].map(x=><option key={x}>{x}</option>)}</select></label>
- {fields.map(([key,label,max])=><label key={key}>{form.category!=='mascota'&&key==='species'?'Tipo':form.category!=='mascota'&&key==='breed'?'Marca o referencia':form.category!=='mascota'&&key==='age'?'Antigüedad':label}<input required={key==='name'} maxLength={max} value={form[key]} onChange={e=>change(key,e.target.value)}/></label>)}</div>
- <p className="muted">No incluyas diagnósticos, información médica, documentos ni otros datos sensibles. Los perfiles publicados son accesibles para cualquiera con el enlace.</p><label>Descripción<textarea rows={4} maxLength={1500} value={form.description} onChange={e=>change('description',e.target.value)}/></label>
+ <section className="panel category-panel" aria-labelledby="category-heading">
+  <div className="section-top"><div><h2 id="category-heading">Categorías</h2><p className="muted">Elegí una categoría para organizar y crear identificaciones.</p></div></div>
+  <div className="category-filters">
+   <button type="button" className={'category-filter '+(categoryFilter==='all'?'selected':'')} aria-pressed={categoryFilter==='all'} onClick={()=>setCategoryFilter('all')}><span className="cat-symbol" aria-hidden="true">▦</span><span>Todos<strong>{rows.length}</strong></span></button>
+   {categoryEntries.map(([key,info])=><button type="button" key={key} className={'category-filter '+(categoryFilter===key?'selected':'')} aria-pressed={categoryFilter===key} onClick={()=>setCategoryFilter(key)}><span className="cat-symbol" aria-hidden="true">{info.icon}</span><span>{info.plural}<strong>{rows.filter(row=>row.category===key).length}</strong></span></button>)}
+  </div>
+ </section>
+ {editing&&<section className="panel editor" ref={editorRef}><div className="section-top"><h2>{editing.id?'Editar perfil':'Nuevo perfil'}</h2><button className="button secondary" disabled={busy} onClick={()=>setEditing(null)}>Cerrar</button></div><form onSubmit={save}>
+ <div className="editor-group">
+ <h3>Datos de identificación</h3>
+ <div className="form-grid"><label>Tipo de perfil<select value={form.category} onChange={e=>change('category',e.target.value)}>{!isCategory(form.category)&&<option value={form.category}>Perfil anterior</option>}{categoryEntries.map(([key,info])=><option key={key} value={key}>{info.label}</option>)}</select></label>
+ <label>{currentCategory.nameLabel} *<input required maxLength={80} value={form.name} onChange={e=>change('name',e.target.value)}/></label>
+ {currentCategory.fields.map(({key,label,max,placeholder})=><label key={key}>{label}<input maxLength={max} placeholder={placeholder} value={form[key]} onChange={e=>change(key,e.target.value)}/></label>)}</div>
+ <label>Descripción<textarea rows={4} maxLength={1500} placeholder={currentCategory.descriptionHint} value={form.description} onChange={e=>change('description',e.target.value)}/></label>
+ </div>
+ <div className="editor-group"><h3>Contacto de recuperación</h3><p className="muted">Datos que podrá ver quien escanee el QR publicado.</p><div className="form-grid">
+ {contactFields.map(([key,label,max,placeholder])=><label key={key}>{label}<input maxLength={max} placeholder={placeholder} value={form[key]} onChange={e=>change(key,e.target.value)}/></label>)}
+ </div></div>
  <div className="photo-editor">{preview&&<img src={preview} alt="Vista previa"/>}<label>Foto (JPG, PNG o WEBP, máximo 5 MB)<input type="file" accept="image/jpeg,image/png,image/webp" onChange={e=>{try{const next=e.target.files[0];if(next)validatePhoto(next);setFile(next||null);setRemovePhoto(false);setError('')}catch(err){setError(errText(err));e.target.value='';setFile(null)}}}/></label>{(editing.photo_url||file)&&<button className="button secondary" type="button" disabled={busy} onClick={()=>{setFile(null);setRemovePhoto(true)}}>Quitar foto</button>}</div>
- <div className="checks"><label><input type="checkbox" checked={form.lost} onChange={e=>change('lost',e.target.checked)}/> Marcar como perdido</label><label><input type="checkbox" checked={form.is_public} onChange={e=>change('is_public',e.target.checked)}/> Publicar perfil (visible para cualquiera con el enlace)</label>{form.is_public&&<label><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> Confirmo que tengo autorización para publicar la foto y los datos de contacto.</label>}</div>
+ <div className="checks"><p className="muted">Publicá únicamente información autorizada. No incluyas datos médicos, documentos, claves ni domicilios particulares.</p><label><input type="checkbox" checked={form.lost} onChange={e=>change('lost',e.target.checked)}/> {currentCategory.lostAction}</label><label><input type="checkbox" checked={form.is_public} onChange={e=>change('is_public',e.target.checked)}/> Publicar perfil (visible para cualquiera con el enlace)</label>{form.is_public&&<label><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)}/> Confirmo que tengo autorización para publicar la foto y los datos de contacto.</label>}</div>
  <button className="button primary" disabled={busy}>{busy?'Guardando…':'Guardar perfil'}</button></form></section>}
- {qr&&<section className="panel qr-panel"><div className="section-top"><h2>QR de {qr.row.name}</h2><button className="button secondary" onClick={()=>setQr(null)}>Cerrar</button></div><img src={qr.png} alt={'Código QR de '+qr.row.name} width="220" height="220"/><p className="muted break">{qr.url}</p>{!qr.row.is_public&&<p className="alert">El perfil es privado. Publicalo antes de probar el QR.</p>}<div className="actions"><button className="button primary" onClick={()=>download(qr.png,'clickid-'+qr.row.id+'.png')}>Descargar PNG</button><button className="button secondary" onClick={()=>{const url=URL.createObjectURL(new Blob([qr.svg],{type:'image/svg+xml'}));download(url,'clickid-'+qr.row.id+'.svg');setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Descargar SVG</button><a className="button secondary" href={qr.url} target="_blank" rel="noreferrer">Abrir perfil</a></div><p className="muted">Para imprimir medallitas definitivas, usá un dominio que controles y probá el escaneo.</p></section>}
- <section className="panel list-panel"><div className="section-top"><h2>Registros</h2><input className="search" aria-label="Buscar perfiles" placeholder="Buscar por nombre o localidad" value={search} onChange={e=>setSearch(e.target.value)}/></div>
- {loading?<p>Cargando perfiles…</p>:visible.length===0?<div className="empty center"><span className="empty-icon" aria-hidden="true">▦</span><h3>{rows.length?'Sin coincidencias':'Todavía no hay perfiles'}</h3><p>{rows.length?'Probá otra búsqueda.':'Creá el primer perfil para generar su código QR.'}</p></div>:<div className="profile-list">{visible.map(row=><article className="record" key={row.id}><div className="record-avatar">{row.category==='mascota'?'🐾':'▦'}</div><div className="record-info"><strong>{row.name}</strong><small>{[row.category,row.city].filter(Boolean).join(' · ')}</small><div className="badges"><span className={'pill '+(row.is_public?'published':'')}>{row.is_public?'Publicado':'Privado'}</span>{row.lost&&<span className="pill lost">Perdido</span>}</div></div><div className="actions"><button disabled={busy} className="button secondary" onClick={()=>open(row)}>Editar</button><button disabled={busy} className="button secondary" onClick={()=>showQR(row)}>QR</button><button disabled={busy} className="button danger" onClick={()=>erase(row)}>Eliminar</button></div></article>)}</div>}
+ {qr&&<section className="panel qr-panel" ref={qrRef}><div className="section-top"><h2>QR de {qr.row.name}</h2><button className="button secondary" onClick={()=>setQr(null)}>Cerrar</button></div><img src={qr.png} alt={'Código QR de '+qr.row.name} width="220" height="220"/><p className="muted break">{qr.url}</p>{!qr.row.is_public&&<p className="alert">El perfil es privado. Publicalo antes de probar el QR.</p>}<div className="actions"><button className="button primary" onClick={()=>download(qr.png,'clickid-'+qr.row.id+'.png')}>Descargar PNG</button><button className="button secondary" onClick={()=>{const url=URL.createObjectURL(new Blob([qr.svg],{type:'image/svg+xml'}));download(url,'clickid-'+qr.row.id+'.svg');setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Descargar SVG</button><a className="button secondary" href={qr.url} target="_blank" rel="noreferrer">Abrir perfil</a></div><p className="muted">Para imprimir medallitas definitivas, usá un dominio que controles y probá el escaneo.</p></section>}
+ <section className="panel list-panel"><div className="section-top"><div><h2>{categoryFilter==='all'?'Todos los perfiles':categoryInfo(categoryFilter).plural}</h2><p className="muted">{visible.length} {visible.length===1?'perfil':'perfiles'}</p></div><div className="list-filters"><input className="search" aria-label="Buscar perfiles" placeholder="Buscar por nombre o localidad" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Filtrar por estado" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">Todos los estados</option><option value="published">Publicados</option><option value="private">Privados</option><option value="lost">Perdidos</option></select></div></div>
+ {loading?<p>Cargando perfiles…</p>:visible.length===0?<div className="empty center"><span className="empty-icon" aria-hidden="true">▦</span><h3>{rows.length?'Sin coincidencias':'Todavía no hay perfiles'}</h3><p>{rows.length?'Probá con otra categoría, estado o búsqueda.':'Creá el primer perfil para generar su código QR.'}</p><button className="button primary" disabled={busy} onClick={()=>open(null,newCategory)}>＋ Crear perfil</button></div>:<div className="profile-list">{visible.map(row=><article className="record" key={row.id}><div className="record-avatar">{categoryInfo(row.category).icon}</div><div className="record-info"><strong>{row.name}</strong><small>{[categoryInfo(row.category).label,row.city].filter(Boolean).join(' · ')}</small><div className="badges"><span className={'pill '+(row.is_public?'published':'')}>{row.is_public?'Publicado':'Privado'}</span>{row.lost&&<span className="pill lost">Perdido</span>}</div></div><div className="actions"><button disabled={busy} className="button secondary" onClick={()=>open(row)}>Editar</button><button disabled={busy} className="button secondary" onClick={()=>showQR(row)}>QR</button><button disabled={busy} className="button danger" onClick={()=>erase(row)}>Eliminar</button></div></article>)}</div>}
  </section></section>
 }

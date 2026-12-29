@@ -1,6 +1,7 @@
 import Photo from './Photo'
 import {publicClient} from '../../../lib/server'
 import {isUUID,whatsappLink,phoneLink} from '../../../lib/shared.mjs'
+import {categoryInfo,profileDetails} from '../../profile-categories.mjs'
 export const dynamic='force-dynamic'
 export const metadata={title:'Perfil | ClickID',robots:{index:false,follow:false}}
 export default async function Profile({params}){
@@ -11,16 +12,19 @@ export default async function Profile({params}){
  if(result.error) return <Unavailable error/>
  const p=result.data
  if(!p) return <Unavailable/>
+ const info=categoryInfo(p.category), details=profileDetails(p)
  const wa=whatsappLink(p.whatsapp,p.name), tel=phoneLink(p.phone)
  return <section className="public-card">
- {p.lost&&<div className="lost-banner">⚠ {p.category==='mascota'?'Mascota perdida':'Objeto perdido'} · Ayudanos a encontrar a su dueño</div>}
+ {p.lost&&<div className="lost-banner">⚠ {info.lostLabel} · Ayudanos a contactar a su dueño</div>}
  <Photo id={id} name={p.name} category={p.category}/>
- <div className="profile-heading"><span className="pill">{p.category}</span><h1>{p.name}</h1><p>{[p.species,p.breed,p.age].filter(Boolean).join(' · ')}</p></div>
- {p.description&&<div className="detail"><h2>Sobre {p.name}</h2><p className="preserve">{p.description}</p></div>}
- <div className="detail"><h2>Contacto</h2>{p.contact_name&&<p>{p.contact_name}</p>}{p.city&&<p>📍 {p.city}</p>}
+ <div className="profile-heading"><span className="pill">{info.label}</span><h1>{p.name}</h1></div>
+ <div className="detail recovery-contact"><h2>Contacto</h2>{p.contact_name&&<p>{p.contact_name}</p>}{p.city&&<p>📍 {p.city}</p>}
  {wa&&<a href={wa} className="button primary full" target="_blank" rel="noopener noreferrer">Contactar por WhatsApp</a>}
  {tel&&<a href={tel} className="button secondary full">Llamar al contacto</a>}
  {!wa&&!tel&&<p>No hay un teléfono publicado.</p>}</div>
+ {(details.length>0||p.description)&&<div className="detail"><h2>Sobre {p.name}</h2>
+ {details.length>0&&<dl className="profile-details">{details.map(d=><div key={d.label}><dt>{d.label}</dt><dd>{d.value}</dd></div>)}</dl>}
+ {p.description&&<p className="preserve">{p.description}</p>}</div>}
  <p className="muted center">Gracias por ayudar. ❤️</p>
  </section>
 }
