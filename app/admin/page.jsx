@@ -20,7 +20,7 @@ export default function Admin(){
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false)
  const [editing,setEditing]=useState(null),[form,setForm]=useState(initialForm),[file,setFile]=useState(null),[removePhoto,setRemovePhoto]=useState(false),[preview,setPreview]=useState(''),[consent,setConsent]=useState(false)
  const [qr,setQr]=useState(null),[operator,setOperator]=useState(false)
- const alive=useRef(0), requestedCategory=useRef(false), editorRef=useRef(null), qrRef=useRef(null)
+ const alive=useRef(0), editorRef=useRef(null), qrRef=useRef(null)
  useEffect(()=>{
   let subscription,active=true
   try{
@@ -41,6 +41,7 @@ export default function Admin(){
   finally{if(seq===alive.current)setLoading(false)}
  }
  useEffect(()=>{
+  setOperator(false);setRows([]);setEditing(null);setQr(null);
   if(user&&client) {refresh();let active=true;client.rpc('clickid_is_operator').then(({data})=>{if(active)setOperator(data===true)});return()=>{active=false;++alive.current}}
   else{setOperator(false);++alive.current;setRows([]);setEditing(null);setQr(null)}
   return()=>{++alive.current}
@@ -50,18 +51,7 @@ export default function Admin(){
   catch(e){setError(errText(e))}finally{setBusy(false)}
  }
  async function logout(){setBusy(true);setError('');try{const {error}=await client.auth.signOut();if(error)throw error;setNotice('');setRows([]);setEditing(null);setQr(null)}catch(e){setError(errText(e))}finally{setBusy(false)}}
- function open(row,category='mascota'){if(row===null||!row){setCategoryFilter(category);setStatusFilter('all');setSearch('')}setQr(null);setError('');setNotice('');setEditing(row||{});setForm(row?pull(row):{...initialForm,category});setFile(null);setRemovePhoto(false);setPreview('');setConsent(false)}
- useEffect(()=>{
-  if(!user||requestedCategory.current)return
-  requestedCategory.current=true
-  const url=new URL(window.location.href)
-  const category=url.searchParams.get('nuevo')
-  if(isCategory(category)){
-   open(null,category)
-   url.searchParams.delete('nuevo')
-   window.history.replaceState(window.history.state,'',url.pathname+url.search+url.hash)
-  }
- },[user?.id])
+ function open(row,category='mascota'){if(!row&&!operator){setError('Para crear un perfil, escaneá una identificación ClickID y activala con su código privado.');return}if(row===null||!row){setCategoryFilter(category);setStatusFilter('all');setSearch('')}setQr(null);setError('');setNotice('');setEditing(row||{});setForm(row?pull(row):{...initialForm,category});setFile(null);setRemovePhoto(false);setPreview('');setConsent(false)}
  useEffect(()=>{
   if(!user||!rows.length)return
   const url=new URL(window.location.href),id=url.searchParams.get('editar')
@@ -80,6 +70,7 @@ export default function Admin(){
  const change=(key,value)=>{setForm(prev=>({...prev,[key]:value}));setConsent(false)}
  async function save(e){
   e.preventDefault();if(busy)return
+  if(!editing?.id&&!operator){setError('Primero activá una identificación ClickID.');return}
   setError('');setNotice('');setBusy(true)
   let uploaded='',committed=false
   try{
@@ -135,17 +126,18 @@ export default function Admin(){
  const visible=filterProfiles(rows,{category:categoryFilter,status:statusFilter,search})
  const currentCategory=categoryInfo(form.category)
  const newCategory=isCategory(categoryFilter)?categoryFilter:'mascota'
- return <section className="dashboard"><div className="dash-top"><div><span className="eyebrow">CLICKID / ADMINISTRACIÓN</span><h1>Mis perfiles</h1><p className="muted">{user.email}</p></div><div className="actions">{operator&&<a className="button secondary" href="/admin/stock">Stock de QR</a>}<button className="button secondary" onClick={logout} disabled={busy}>Cerrar sesión</button><button className="button primary" onClick={()=>open(null,newCategory)} disabled={busy}>＋ Nuevo perfil</button></div></div>
+ return <section className="dashboard"><div className="dash-top"><div><span className="eyebrow">CLICKID / {operator?'ADMINISTRACIÓN':'MI CUENTA'}</span><h1>Mis perfiles</h1><p className="muted">{user.email}</p></div><div className="actions">{operator&&<a className="button secondary" href="/admin/stock">Stock de QR</a>}<button className="button secondary" onClick={logout} disabled={busy}>Cerrar sesión</button>{operator&&<button className="button primary" onClick={()=>open(null,newCategory)} disabled={busy}>＋ Nuevo perfil</button>}</div></div>
  <div className="stats"><div><small>Total</small><strong>{rows.length}</strong></div><div><small>Publicados</small><strong>{rows.filter(p=>p.is_public).length}</strong></div><div><small>Perdidos</small><strong>{rows.filter(p=>p.lost).length}</strong></div></div>
  {message}
  <section className="panel category-panel" aria-labelledby="category-heading">
-  <div className="section-top"><div><h2 id="category-heading">Categorías</h2><p className="muted">Elegí una categoría para organizar y crear identificaciones.</p></div></div>
+  <div className="section-top"><div><h2 id="category-heading">Categorías</h2><p className="muted">Elegí una categoría para organizar tus identificaciones.</p></div></div>
   <div className="category-filters">
    <button type="button" className={'category-filter '+(categoryFilter==='all'?'selected':'')} aria-pressed={categoryFilter==='all'} onClick={()=>setCategoryFilter('all')}><span className="cat-symbol" aria-hidden="true">▦</span><span>Todos<strong>{rows.length}</strong></span></button>
    {categoryEntries.map(([key,info])=><button type="button" key={key} className={'category-filter '+(categoryFilter===key?'selected':'')} aria-pressed={categoryFilter===key} onClick={()=>setCategoryFilter(key)}><span className="cat-symbol" aria-hidden="true">{info.icon}</span><span>{info.plural}<strong>{rows.filter(row=>row.category===key).length}</strong></span></button>)}
   </div>
  </section>
- {editing&&<section className="panel editor" ref={editorRef}><div className="section-top"><h2>{editing.id?'Editar perfil':'Nuevo perfil'}</h2><button className="button secondary" disabled={busy} onClick={()=>setEditing(null)}>Cerrar</button></div><form onSubmit={save}>
+ { !operator&&<section className="panel"><h2>¿Tenés una nueva identificación?</h2><p>Escaneá su código QR con la cámara de tu celular e ingresá el código privado que recibiste con el producto. Después vas a poder editarlo desde este panel.</p></section>}
+ {(editing&&(editing.id||operator))&&<section className="panel editor" ref={editorRef}><div className="section-top"><h2>{editing.id?'Editar perfil':'Nuevo perfil'}</h2><button className="button secondary" disabled={busy} onClick={()=>setEditing(null)}>Cerrar</button></div><form onSubmit={save}>
  <div className="editor-group">
  <h3>Datos de identificación</h3>
  <div className="form-grid"><label>Tipo de perfil<select value={form.category} onChange={e=>change('category',e.target.value)}>{!isCategory(form.category)&&<option value={form.category}>Perfil anterior</option>}{categoryEntries.map(([key,info])=><option key={key} value={key}>{info.label}</option>)}</select></label>
@@ -180,6 +172,6 @@ export default function Admin(){
  <button className="button primary" disabled={busy}>{busy?'Guardando…':'Guardar perfil'}</button></form></section>}
  {qr&&<section className="panel qr-panel" ref={qrRef}><div className="section-top"><h2>QR de {qr.row.name}</h2><button className="button secondary" onClick={()=>setQr(null)}>Cerrar</button></div><img src={qr.png} alt={'Código QR de '+qr.row.name} width="220" height="220"/><p className="muted break">{qr.url}</p>{!qr.row.is_public&&<p className="alert">El perfil es privado. Publicalo antes de probar el QR.</p>}<div className="actions"><button className="button primary" onClick={()=>download(qr.png,'clickid-'+qr.row.id+'.png')}>Descargar PNG</button><button className="button secondary" onClick={()=>{const url=URL.createObjectURL(new Blob([qr.svg],{type:'image/svg+xml'}));download(url,'clickid-'+qr.row.id+'.svg');setTimeout(()=>URL.revokeObjectURL(url),1000)}}>Descargar SVG</button><a className="button secondary" href={qr.url} target="_blank" rel="noreferrer">Abrir perfil</a></div><p className="muted">Para imprimir medallitas definitivas, usá un dominio que controles y probá el escaneo.</p></section>}
  <section className="panel list-panel"><div className="section-top"><div><h2>{categoryFilter==='all'?'Todos los perfiles':categoryInfo(categoryFilter).plural}</h2><p className="muted">{visible.length} {visible.length===1?'perfil':'perfiles'}</p></div><div className="list-filters"><input className="search" aria-label="Buscar perfiles" placeholder="Buscar por nombre o localidad" value={search} onChange={e=>setSearch(e.target.value)}/><select aria-label="Filtrar por estado" value={statusFilter} onChange={e=>setStatusFilter(e.target.value)}><option value="all">Todos los estados</option><option value="published">Publicados</option><option value="private">Privados</option><option value="lost">Perdidos</option></select></div></div>
- {loading?<p>Cargando perfiles…</p>:visible.length===0?<div className="empty center"><span className="empty-icon" aria-hidden="true">▦</span><h3>{rows.length?'Sin coincidencias':'Todavía no hay perfiles'}</h3><p>{rows.length?'Probá con otra categoría, estado o búsqueda.':'Creá el primer perfil para generar su código QR.'}</p><button className="button primary" disabled={busy} onClick={()=>open(null,newCategory)}>＋ Crear perfil</button></div>:<div className="profile-list">{visible.map(row=><article className="record" key={row.id}><div className="record-avatar">{categoryInfo(row.category).icon}</div><div className="record-info"><strong>{row.name}</strong><small>{[categoryInfo(row.category).label,row.city].filter(Boolean).join(' · ')}</small><div className="badges"><span className={'pill '+(row.is_public?'published':'')}>{row.is_public?'Publicado':'Privado'}</span>{row.lost&&<span className="pill lost">Perdido</span>}</div></div><div className="actions"><button disabled={busy} className="button secondary" onClick={()=>open(row)}>Editar</button><button disabled={busy} className="button secondary" onClick={()=>showQR(row)}>QR</button><button disabled={busy} className="button danger" onClick={()=>erase(row)}>Eliminar</button></div></article>)}</div>}
+ {loading?<p>Cargando perfiles…</p>:visible.length===0?<div className="empty center"><span className="empty-icon" aria-hidden="true">▦</span><h3>{rows.length?'Sin coincidencias':'Todavía no hay perfiles'}</h3><p>{rows.length?'Probá con otra categoría, estado o búsqueda.':operator?'Creá el primer perfil o generá un lote desde Stock de QR.':'Escaneá una identificación ClickID y activala con su código privado.'}</p>{operator&&<button className="button primary" disabled={busy} onClick={()=>open(null,newCategory)}>＋ Crear perfil</button>}</div>:<div className="profile-list">{visible.map(row=><article className="record" key={row.id}><div className="record-avatar">{categoryInfo(row.category).icon}</div><div className="record-info"><strong>{row.name}</strong><small>{[categoryInfo(row.category).label,row.city].filter(Boolean).join(' · ')}</small><div className="badges"><span className={'pill '+(row.is_public?'published':'')}>{row.is_public?'Publicado':'Privado'}</span>{row.lost&&<span className="pill lost">Perdido</span>}</div></div><div className="actions"><button disabled={busy} className="button secondary" onClick={()=>open(row)}>Editar</button>{operator?<button disabled={busy} className="button secondary" onClick={()=>showQR(row)}>QR</button>:row.is_public&&<a className="button secondary" href={'/p/'+row.id} target="_blank" rel="noreferrer">Ver ficha</a>}<button disabled={busy} className="button danger" onClick={()=>erase(row)}>Eliminar</button></div></article>)}</div>}
  </section></section>
 }
